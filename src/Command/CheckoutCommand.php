@@ -2,168 +2,146 @@
 
 namespace MarekNocon\ComposerCheckout\Command;
 
-use Composer\Command\ConfigCommand;
-use Composer\Command\RequireCommand;
+use MarekNocon\ComposerCheckout\Composer\RequireOptions;
+use MarekNocon\ComposerCheckout\PullRequest\BranchAliasResolver;
 use MarekNocon\ComposerCheckout\PullRequest\ComposerPullRequestData;
+use MarekNocon\ComposerCheckout\PullRequest\DuplicatePackageGuard;
 use MarekNocon\ComposerCheckout\PullRequest\GithubPullRequestData;
+use MarekNocon\ComposerCheckout\PullRequest\JsonReader;
 use Symfony\Component\Console\Input\ArrayInput;
 use Symfony\Component\Console\Input\InputInterface;
-use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Output\OutputInterface;
 
 class CheckoutCommand extends BaseCommand
 {
+    private RequireOptions $requireOptions;
+
     protected function configure(): void
     {
         parent::configure();
         $this->setName('checkout');
-        $this->setHelp('Adds the branch from given GitHub Pull Request as a Composer dependency.');
-        $this->addOption('prefer-source', 's', InputOption::VALUE_OPTIONAL);
+        $this->setHelp(
+            'Adds the branch from given GitHub Pull Request as a Composer dependency.' . PHP_EOL .
+            'Accepts the same options as `composer require`, which it runs under the hood.'
+        );
+
+        $this->requireOptions = RequireOptions::fromRequireCommand();
+        foreach ($this->requireOptions->getOptions() as $option) {
+            $this->getDefinition()->addOption($option);
+        }
     }
 
-    protected function execute(InputInterface $input, OutputInterface $output): int
-    {
-        $pullRequestUrls = $this->validateInput($input->getArgument('pullRequestUrls'));
-        $preferSource = $input->getOption('prefer-source');
-    
+    protected function execute(
+        InputInterface $input,
+        OutputInterface $output
+    ): int {
+        $pullRequests = [];
+        foreach ($this->getPullRequests($input) as $pullRequestUrl => $githubPullRequest) {
+            $pullRequests[$pullRequestUrl] = $this->extractDataFromPullRequest($githubPullRequest);
+        }
+
+        // Validate everything before composer.json is touched.
+        DuplicatePackageGuard::assertUnique($pullRequests);
+
         $packages = [];
-        foreach ($pullRequestUrls as $pullRequestUrl) {
-            $githubPullRequestData = GithubPullRequestData::fromUrl($pullRequestUrl);
-            $composerPullRequestData = $this->extractDataFromPullRequest($githubPullRequestData);
-            $this->addRepository($composerPullRequestData->repositoryUrl, $output);
-    
-            $dependencyString = sprintf('dev-%s as %s', $composerPullRequestData->branchName, $composerPullRequestData->branchAlias);
-            $packages[] = sprintf("%s:%s", $composerPullRequestData->packageName, $dependencyString);
+        foreach ($pullRequests as $pullRequest) {
+            $packages[] = sprintf('%s:dev-%s as %s', $pullRequest->packageName, $pullRequest->branchName, $pullRequest->branchAlias);
         }
-    
-        $inputArray = [
-            'packages' => $packages,
-            '--no-scripts' => true,
-        ];
-    
-        if ($preferSource) {
-            $inputArray['--prefer-source'] = true;
+
+        if ($input->getOption('dry-run')) {
+            $this->printDryRun($pullRequests, $packages, $output);
+
+            return 0;
         }
-    
-        /** @var RequireCommand */
-        $requireCommand = $this->getApplication()->get('require');
-        if ($requireCommand->run(new ArrayInput($inputArray), $output)) {
-            throw new \RuntimeException('Failed on adding dependencies');
+
+        foreach ($pullRequests as $pullRequest) {
+            $output->writeln(sprintf('Checking out dependency: %s:dev-%s as %s', $pullRequest->packageName, $pullRequest->branchName, $pullRequest->branchAlias));
+            $this->addRepository($pullRequest->repositoryUrl, $output);
         }
-    
-        $this->resetComposer();
-        $this->executePostInstallCommands($output);
-    
-        return 0;
+
+        // Scripts (e.g. Symfony's auto-scripts) run once, as part of `require`, unless the global --no-scripts is given.
+        $requireInput = new ArrayInput(['packages' => $packages] + $this->requireOptions->forward($input));
+        $requireInput->setInteractive($input->isInteractive());
+
+        return $this->getApplication()->get('require')->run($requireInput, $output);
     }
 
-    
-    private function addRepository(string $repositoryUrl, OutputInterface $output): void
-    {
-        /** @var ConfigCommand $configCommand */
-        $configCommand = $this->getApplication()->get('config');
+    /**
+     * @param array<string, ComposerPullRequestData> $pullRequests
+     * @param string[] $packages
+     */
+    private function printDryRun(
+        array $pullRequests,
+        array $packages,
+        OutputInterface $output
+    ): void {
+        $output->writeln('<info>Dry run: composer.json is left untouched.</info>');
+        $output->writeln('Would add VCS repositories:');
+        foreach ($pullRequests as $pullRequest) {
+            $output->writeln(sprintf('  - %s', $pullRequest->repositoryUrl));
+        }
+        $output->writeln('Would require:');
+        foreach ($packages as $package) {
+            $output->writeln(sprintf('  - %s', $package));
+        }
+    }
 
+    private function addRepository(
+        string $repositoryUrl,
+        OutputInterface $output
+    ): void {
         $input = new ArrayInput([
             'setting-key' => uniqid('repositories.', false),
             'setting-value' => ['vcs', $repositoryUrl],
         ]);
 
-        if ($configCommand->run($input, $output)) {
+        if ($this->getApplication()->get('config')->run($input, $output)) {
             throw new \RuntimeException('Something wrong happened when adding repository');
-        }        
+        }
     }
 
     private function extractDataFromPullRequest(GithubPullRequestData $pullRequestData): ComposerPullRequestData
     {
-        $pullRequestDataRequestUrl = sprintf(
+        $pullRequestUrl = sprintf(
             'https://api.github.com/repos/%s/%s/pulls/%s',
             $pullRequestData->owner,
             $pullRequestData->package,
             $pullRequestData->id
         );
+        $pullRequestDetails = $this->getJson($pullRequestUrl);
 
-        $pullRequestDetails = json_decode(
-            $this->getDownloader()
-                    ->get($pullRequestDataRequestUrl)
-                    ->getBody(),
-     true
-        );
+        $targetBranch = JsonReader::string($pullRequestDetails, 'base.ref', $pullRequestUrl);
 
-        $targetBranch = $pullRequestDetails['base']['ref'];
-        $branchName = $pullRequestDetails['head']['ref'];
-        $repositoryURL = $pullRequestDetails['head']['repo']['html_url'];
-
-        $composerFileRequestUrl = sprintf(
+        $composerJsonUrl = sprintf(
             'https://api.github.com/repos/%s/%s/contents/composer.json?ref=%s',
             $pullRequestData->owner,
             $pullRequestData->package,
             $targetBranch
         );
-
-        $composerJsonFile = json_decode(
-            $this->getDownloader()
-                ->get(
-                    $composerFileRequestUrl,
-                    ['http' => ['header' => ['Accept: application/vnd.github.v3.raw']]]
-                )
-                ->getBody(),
-            true
-        );
-
-        $packageName = $composerJsonFile['name'];
-        $branchAlias = $this->getBranchAlias($targetBranch, $composerJsonFile);
+        $composerJsonFile = $this->getJson($composerJsonUrl, ['http' => ['header' => ['Accept: application/vnd.github.v3.raw']]]);
 
         return new ComposerPullRequestData(
-            $branchName,
-            $branchAlias,
-            $repositoryURL,
-            $packageName
+            JsonReader::string($pullRequestDetails, 'head.ref', $pullRequestUrl),
+            BranchAliasResolver::resolve($targetBranch, $composerJsonFile),
+            JsonReader::string($pullRequestDetails, 'head.repo.html_url', $pullRequestUrl),
+            JsonReader::string($composerJsonFile, 'name', $composerJsonUrl)
         );
-    }
-
-    private function requireDependency(ComposerPullRequestData $pullRequestData, OutputInterface $output, bool $preferSource): void
-    {
-        /** @var RequireCommand */
-        $requireCommand = $this->getApplication()->get('require');
-
-        $dependencyString = sprintf('dev-%s as %s', $pullRequestData->branchName, $pullRequestData->branchAlias);
-        $output->writeln(sprintf('Checking out dependency: %s:%s',
-            $pullRequestData->packageName,
-            $dependencyString
-        ));
-
-        $input = [
-                'packages' => [
-                    sprintf("$pullRequestData->packageName:$dependencyString"),
-                ],
-                '--no-scripts' => true,
-        ];
-
-        if ($preferSource) {
-            $input['--prefer-source'] = true;
-        }
-
-        if ($requireCommand->run(new ArrayInput($input), $output)) {
-            throw new \RuntimeException('`Failed on adding dependency');
-        }
     }
 
     /**
-     * @param array[] $composerJsonFile
+     * @param array<string, mixed> $options
+     *
+     * @return array<mixed>
      */
-    private function getBranchAlias(string $targetBranch, array $composerJsonFile): string
-    {
-        $matches = [];
-        if (preg_match('/^(\d+)\.(\d+)$/', $targetBranch, $matches)) {
-            return sprintf('%s.%s.x-dev', $matches[1], $matches[2]);
+    private function getJson(
+        string $url,
+        array $options = []
+    ): array {
+        $data = json_decode((string) $this->getDownloader()->get($url, $options)->getBody(), true, 512, JSON_THROW_ON_ERROR);
+        if (!is_array($data)) {
+            throw new \RuntimeException(sprintf('Unexpected response from %s: JSON object expected', $url));
         }
 
-        if (!array_key_exists('branch-alias', $composerJsonFile['extra'])) {
-            throw new \RuntimeException('Could not determine branch-alias');
-        }
-
-        $aliases = array_keys($composerJsonFile['extra']['branch-alias']);
-
-        return $composerJsonFile['extra']['branch-alias'][$aliases[0]];
+        return $data;
     }
 }
