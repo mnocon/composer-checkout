@@ -1,31 +1,58 @@
 <?php declare(strict_types=1);
 
-namespace MarekNocon\ComposerCheckout\PullRequest;
+namespace MarekNocon\ComposerCheckout\Tests\PullRequest;
 
-use PHPUnit\Framework\Assert;
+use MarekNocon\ComposerCheckout\PullRequest\GithubPullRequestData;
+use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
-class GithubPullRequestDataTest extends TestCase
+#[CoversClass(GithubPullRequestData::class)]
+final class GithubPullRequestDataTest extends TestCase
 {
-    /**
-     * @dataProvider provideForTestFromUrl
-     * @covers \MarekNocon\ComposerCheckout\PullRequest\GithubPullRequestData::fromUrl
-     */
-    public function testFromUrl(string $pullRequestUrl, GithubPullRequestData $expectedData): void
-    {
-        $prData = GithubPullRequestData::fromUrl($pullRequestUrl);
-        Assert::assertEquals($prData, $expectedData);
+    #[DataProvider('provideForTestFromUrl')]
+    public function testFromUrl(
+        string $pullRequestUrl,
+        GithubPullRequestData $expectedData
+    ): void {
+        self::assertEquals($expectedData, GithubPullRequestData::fromUrl($pullRequestUrl));
     }
 
-    public function provideForTestFromUrl(): array
+    /**
+     * @return iterable<array{string, GithubPullRequestData}>
+     */
+    public static function provideForTestFromUrl(): iterable
     {
-        return [
-            ['https://github.com/ezsystems/ezplatform-admin-ui/pull/1747', new GithubPullRequestData('ezsystems', 'ezplatform-admin-ui', '1747')],
-            ['https://github.com/ezsystems/ezplatform-admin-ui/pull/1747/files', new GithubPullRequestData('ezsystems', 'ezplatform-admin-ui', '1747')],
-            ['https://github.com/ezsystems/ezplatform-admin-ui/pull/1747/checks', new GithubPullRequestData('ezsystems', 'ezplatform-admin-ui', '1747')],
-            ['https://github.com/ezsystems/ezplatform-admin-ui/pull/1747/commits', new GithubPullRequestData('ezsystems', 'ezplatform-admin-ui', '1747')],
-            ['https://github.com/ibexa/docker/pull/3', new GithubPullRequestData('ibexa', 'docker', '3')],
-            ['https://github.com/ibexa/docker/pull/3/', new GithubPullRequestData('ibexa', 'docker', '3')],
-        ];
+        yield ['https://github.com/ezsystems/ezplatform-admin-ui/pull/1747', new GithubPullRequestData('ezsystems', 'ezplatform-admin-ui', '1747')];
+        yield ['https://github.com/ezsystems/ezplatform-admin-ui/pull/1747/files', new GithubPullRequestData('ezsystems', 'ezplatform-admin-ui', '1747')];
+        yield ['https://github.com/ezsystems/ezplatform-admin-ui/pull/1747/checks', new GithubPullRequestData('ezsystems', 'ezplatform-admin-ui', '1747')];
+        yield ['https://github.com/ezsystems/ezplatform-admin-ui/pull/1747/commits', new GithubPullRequestData('ezsystems', 'ezplatform-admin-ui', '1747')];
+        yield ['https://github.com/ibexa/docker/pull/3', new GithubPullRequestData('ibexa', 'docker', '3')];
+        yield ['https://github.com/ibexa/docker/pull/3/', new GithubPullRequestData('ibexa', 'docker', '3')];
+    }
+
+    public function testFromUrlRejectsNonPullRequestUrls(): void
+    {
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('is not a GitHub Pull Request URL');
+
+        GithubPullRequestData::fromUrl('https://github.com/ibexa/core/issues/1');
+    }
+
+    public function testUniqueFromUrlsDropsRepeatedPullRequests(): void
+    {
+        $pullRequests = GithubPullRequestData::uniqueFromUrls([
+            'https://github.com/ibexa/core/pull/1',
+            'https://github.com/ibexa/admin-ui/pull/1',
+            'https://github.com/ibexa/core/pull/1/files',
+            'https://github.com/Ibexa/Core/pull/1',
+            'https://github.com/ibexa/core/pull/2',
+        ]);
+
+        self::assertEquals([
+            'https://github.com/ibexa/core/pull/1' => new GithubPullRequestData('ibexa', 'core', '1'),
+            'https://github.com/ibexa/admin-ui/pull/1' => new GithubPullRequestData('ibexa', 'admin-ui', '1'),
+            'https://github.com/ibexa/core/pull/2' => new GithubPullRequestData('ibexa', 'core', '2'),
+        ], $pullRequests);
     }
 }

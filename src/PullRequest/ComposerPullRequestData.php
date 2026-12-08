@@ -16,8 +16,12 @@ class ComposerPullRequestData
     /** @var string */
     public $packageName;
 
-    public function __construct(string $branchName, string $branchAlias, string $repositoryUrl, string $packageName)
-    {
+    public function __construct(
+        string $branchName,
+        string $branchAlias,
+        string $repositoryUrl,
+        string $packageName
+    ) {
         $this->branchName = $branchName;
         $this->branchAlias = $branchAlias;
         $this->repositoryUrl = $repositoryUrl;

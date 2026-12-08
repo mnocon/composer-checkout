@@ -18,32 +18,33 @@ class ApplyPatchCommand extends BaseCommand
         );
     }
 
-    protected function execute(InputInterface $input, OutputInterface $output): int
-    {
-        $pullRequestUrls = $this->validateInput($input->getArgument('pullRequestUrls'));
-
+    protected function execute(
+        InputInterface $input,
+        OutputInterface $output
+    ): int {
         $io = new SymfonyStyle($input, $output);
 
-        foreach ($pullRequestUrls as $pullRequestUrl) {
-            $pullRequestData = GithubPullRequestData::fromUrl($pullRequestUrl);
+        foreach ($this->getPullRequests($input) as $pullRequestData) {
             $patchFileName = $this->downloadPatch($pullRequestData, $io);
             $this->applyPatch($pullRequestData, $patchFileName, $io);
         }
 
-        $this->executePostInstallCommands($output);
+        $this->dispatchPostInstallScripts();
 
         return 0;
     }
 
-    private function downloadPatch(GithubPullRequestData $pullRequestData, SymfonyStyle $io): string
-    {
+    private function downloadPatch(
+        GithubPullRequestData $pullRequestData,
+        SymfonyStyle $io
+    ): string {
         $diff = $this->getDownloader()
             ->get(
                 sprintf(
-                'https://api.github.com/repos/%s/%s/pulls/%s',
-                $pullRequestData->owner,
-                $pullRequestData->package,
-                $pullRequestData->id
+                    'https://api.github.com/repos/%s/%s/pulls/%s',
+                    $pullRequestData->owner,
+                    $pullRequestData->package,
+                    $pullRequestData->id
                 ),
                 ['http' => ['header' => ['Accept: application/vnd.github.VERSION.diff']]]
             )
@@ -56,8 +57,11 @@ class ApplyPatchCommand extends BaseCommand
         return $fileName;
     }
 
-    private function applyPatch(GithubPullRequestData $pullRequestData, string $patchFileName, SymfonyStyle $io): void
-    {
+    private function applyPatch(
+        GithubPullRequestData $pullRequestData,
+        string $patchFileName,
+        SymfonyStyle $io
+    ): void {
         $output = [];
         $result_code = 0;
 
@@ -68,9 +72,16 @@ class ApplyPatchCommand extends BaseCommand
                 sprintf('The "%s" directory does not exist. Please enter the path to the directory to patch', $directory),
                 $directory
             );
+            if (!is_string($directory) || !is_dir($directory)) {
+                throw new \RuntimeException('Existing directory to patch expected.');
+            }
         }
 
-        $command = sprintf('patch -d %s -i ../../../%s -Np1 -E', $directory, $patchFileName);
+        $command = sprintf(
+            'patch -d %s -i %s -Np1 -E',
+            escapeshellarg($directory),
+            escapeshellarg(getcwd() . \DIRECTORY_SEPARATOR . $patchFileName)
+        );
 
         $io->writeln(sprintf('Running command: %s', $command));
 
@@ -88,8 +99,10 @@ class ApplyPatchCommand extends BaseCommand
     /**
      * @param string[] $output
      */
-    private function isPatchSuccessFull(int $result_code, array $output): bool
-    {
+    private function isPatchSuccessFull(
+        int $result_code,
+        array $output
+    ): bool {
         return $result_code === 0 && empty(array_filter($output, static function (string $outputLine) {
             return strpos($outputLine, 'failed') !== false;
         }));

@@ -19,7 +19,7 @@ which will make the new commands available in each project.
 For a local install run:
 `composer require mnocon/composer-checkout`
 
-This packages requires at least PHP 7.1 and Composer 2.
+This package requires at least PHP 8.1 and Composer 2.3.
 
 ## Usage
 
@@ -113,6 +113,18 @@ Generating autoload files
 Use the `composer fund` command to find out more!
 ```
 
+#### Options
+
+`composer checkout` runs `composer require` under the hood and accepts all of its options, for example:
+```
+composer checkout --dev -W https://github.com/symfony/symfony/pull/41105
+composer checkout -s https://github.com/symfony/symfony/pull/41105   # same as --prefer-source
+```
+
+- Scripts (e.g. Symfony's `auto-scripts`) run once, as part of `post-update-cmd`. Use the global `--no-scripts` option to skip them.
+- `--dry-run` only prints the repositories and packages that would be added; `composer.json` is left untouched.
+- Only one Pull Request per package can be checked out at a time. The same Pull Request given twice (e.g. `.../pull/1` and `.../pull/1/files`) is used once.
+
 To revert changes remove added line in composer.json
 
 ![Example usage reversion](example2.png "Example of reversion")
@@ -130,7 +142,7 @@ to update all the packages.
 
 ### composer apply-patch
 
-Applies a diff from a Pull Request using the `patch` command.
+Applies a diff from a Pull Request using the `patch` command, then fires `post-install-cmd` (skipped when the project defines no such script, or with `--no-scripts`).
 
 Example usage:
 ```

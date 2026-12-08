@@ -3,9 +3,9 @@
 namespace MarekNocon\ComposerCheckout\Command;
 
 use Composer\Command\BaseCommand as ComposerBaseCommand;
-use Composer\Command\RunScriptCommand;
+use Composer\Script\ScriptEvents;
 use Composer\Util\HttpDownloader;
-use Symfony\Component\Console\Input\ArrayInput;
+use MarekNocon\ComposerCheckout\PullRequest\GithubPullRequestData;
 use Symfony\Component\Console\Input\InputArgument;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Output\OutputInterface;
@@ -13,18 +13,17 @@ use Symfony\Component\Console\Style\SymfonyStyle;
 
 abstract class BaseCommand extends ComposerBaseCommand
 {
-    /** @var \Composer\Util\HttpDownloader */
-    private $downloader;
-
-    private const RUN_SCRIPT_COMMAND_NAME = 'run';
+    private ?HttpDownloader $downloader = null;
 
     protected function configure(): void
     {
         $this->addArgument('pullRequestUrls', InputArgument::IS_ARRAY, 'Link to GitHub Pull Requests, e.g. https://github.com/symfony/symfony/pull/41105');
     }
 
-    protected function interact(InputInterface $input, OutputInterface $output): void
-    {
+    protected function interact(
+        InputInterface $input,
+        OutputInterface $output
+    ): void {
         if (!empty($input->getArgument('pullRequestUrls'))) {
             return;
         }
@@ -56,48 +55,40 @@ abstract class BaseCommand extends ComposerBaseCommand
     }
 
     /**
-     * @param string[] $pullRequestUrls
+     * Parses the Pull Request URLs given as arguments. The same Pull Request given more than once
+     * (e.g. ".../pull/1" and ".../pull/1/files") is kept only once.
      *
-     * @return string[]
+     * @return array<string, GithubPullRequestData> keyed by the URL as given
      */
-    protected function validateInput(array $pullRequestUrls): array
+    protected function getPullRequests(InputInterface $input): array
     {
-        if (!empty(array_filter($pullRequestUrls, static function (string $pullRequestUrl) {
-            return strpos($pullRequestUrl, 'github.com') === false;
-        }))) {
-            throw new \RuntimeException('One of the URLs does not look like a GitHub Pull Request urls');
-        }
+        /** @var string[] $pullRequestUrls */
+        $pullRequestUrls = $input->getArgument('pullRequestUrls');
 
-        return $pullRequestUrls;
+        return GithubPullRequestData::uniqueFromUrls($pullRequestUrls);
     }
 
-    protected function executePostInstallCommands(OutputInterface $output): void
+    /**
+     * Fires the post-install-cmd event like `composer install` does: scripts defined in composer.json
+     * run, plugin listeners (e.g. Symfony Flex) are notified, and a project without such scripts is fine.
+     * Honours the global --no-scripts option.
+     */
+    protected function dispatchPostInstallScripts(): void
     {
-        /** @var RunScriptCommand */
-        $runCommand = $this->getApplication()->get(self::RUN_SCRIPT_COMMAND_NAME);
+        $exitCode = $this->requireComposer()
+            ->getEventDispatcher()
+            ->dispatchScript(ScriptEvents::POST_INSTALL_CMD, true);
 
-        $input = new ArrayInput([
-            'script' => 'post-install-cmd',
-        ]);
-
-        if ($runCommand->run($input, $output)) {
-            throw new \RuntimeException('Something wrong happened when running post-install-cmd');
+        if ($exitCode !== 0) {
+            throw new \RuntimeException(sprintf('post-install-cmd scripts failed with exit code %d', $exitCode));
         }
     }
 
     protected function getDownloader(): HttpDownloader
     {
-        if ($this->downloader !== null) {
-            return $this->downloader;
+        if ($this->downloader === null) {
+            $this->downloader = new HttpDownloader($this->getIO(), $this->requireComposer()->getConfig());
         }
-
-        $composer = $this->getComposer();
-
-        if ($composer === null) {
-            throw new \RuntimeException('Failure initialising Composer');
-        }
-
-        $this->downloader = new HttpDownloader($this->getIO(), $composer->getConfig());
 
         return $this->downloader;
     }
