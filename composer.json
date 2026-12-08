@@ -11,20 +11,25 @@
     ],
     "autoload": {
         "psr-4": {
-            "MarekNocon\\ComposerCheckout\\": "src/",
-            "MarekNocon\\ComposerCheckout\\Tests\\": "tests/"}
+            "MarekNocon\\ComposerCheckout\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "MarekNocon\\ComposerCheckout\\Tests\\": "tests/"
+        }
     },
     "require": {
-        "php": "^7.1 || ^8.0",
-        "composer-plugin-api": "^2.0",
+        "php": "^8.1",
+        "composer-plugin-api": "^2.3",
         "ext-json": "*"
     },
     "require-dev": {
-        "composer/composer": "^2.0",
-        "ezsystems/ezplatform-code-style": "^1.0@dev",
-        "friendsofphp/php-cs-fixer": "^2.16.0",
-        "phpstan/phpstan": "~0.12",
-        "phpunit/phpunit": "^7.5"
+        "composer/composer": "^2.3",
+        "ibexa/code-style": "^2.3",
+        "friendsofphp/php-cs-fixer": "^3.0",
+        "phpstan/phpstan": "^2.0",
+        "phpunit/phpunit": "^10.5"
     },
     "scripts": {
         "phpstan": "phpstan analyse -c phpstan.neon",
@@ -45,7 +50,7 @@
     },
     "config": {
         "platform": {
-            "php": "7.1"
+            "php": "8.1"
         }
     }
 }

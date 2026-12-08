@@ -12,22 +12,28 @@ use MarekNocon\ComposerCheckout\Command\CommandProvider;
 
 class ComposerCheckoutPlugin implements PluginInterface, Capable
 {
-    public function activate(Composer $composer, IOInterface $io): void
-    {
+    public function activate(
+        Composer $composer,
+        IOInterface $io
+    ): void {
         if ($io->isVerbose()) {
             $io->write('ComposerCheckout plugin activated.');
         }
     }
 
-    public function deactivate(Composer $composer, IOInterface $io): void
-    {
+    public function deactivate(
+        Composer $composer,
+        IOInterface $io
+    ): void {
         if ($io->isVerbose()) {
             $io->write('ComposerCheckout plugin deactivated.');
         }
     }
 
-    public function uninstall(Composer $composer, IOInterface $io): void
-    {
+    public function uninstall(
+        Composer $composer,
+        IOInterface $io
+    ): void {
         if ($io->isVerbose()) {
             $io->write('ComposerCheckout plugin uninstalled.');
         }
